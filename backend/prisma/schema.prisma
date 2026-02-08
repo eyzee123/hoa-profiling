@@ -1,0 +1,411 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS - Philippine HOA Context
+// ============================================
+
+enum UserRole {
+  HOA_PRESIDENT
+  HOA_SECRETARY
+  HOA_TREASURER
+  SUBDIVISION_ADMIN
+  BARANGAY_LGU_VIEWER
+}
+
+enum ResidencyType {
+  OWNER
+  TENANT
+  CARETAKER
+}
+
+enum HouseStatus {
+  OCCUPIED
+  VACANT
+  UNDER_CONSTRUCTION
+}
+
+enum OwnershipStatus {
+  FULLY_PAID
+  MORTGAGE
+  RENTED
+}
+
+enum HOAMembershipStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  DELINQUENT
+}
+
+enum PaymentStatus {
+  PAID
+  PENDING
+  OVERDUE
+  PARTIAL
+}
+
+enum ViolationType {
+  NOISE_COMPLAINT
+  PARKING_VIOLATION
+  PROPERTY_MAINTENANCE
+  GATE_VIOLATION
+  OTHER
+}
+
+enum DisasterTag {
+  ELDERLY
+  PWD
+  HIGH_RISK
+  NONE
+}
+
+// ============================================
+// SUBDIVISIONS & BASIC INFO
+// ============================================
+
+model Subdivision {
+  id                String    @id @default(uuid())
+  name              String    @unique
+  location          String
+  barangay          String
+  municipality      String
+  province          String
+  postalCode        String
+  establishedYear   Int?
+  
+  // Branding
+  logoUrl           String?
+  primaryColor      String    @default("#3B82F6")
+  accentColor       String    @default("#10B981")
+  
+  // Contact
+  contactPerson     String?
+  contactEmail      String?
+  contactPhone      String?
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  users             User[]
+  homeowners        Homeowner[]
+  properties        Property[]
+  hoaMembers        HOAMember[]
+  violations        Violation[]
+  payments          Payment[]
+  auditLogs         AuditLog[]
+
+  @@index([barangay, municipality])
+}
+
+// ============================================
+// USERS & AUTHENTICATION
+// ============================================
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  passwordHash      String
+  firstName         String
+  lastName          String
+  role              UserRole
+  phoneNumber       String?
+  
+  // Status
+  isActive          Boolean   @default(true)
+  lastLogin         DateTime?
+  
+  // Association
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  auditLogs         AuditLog[]
+
+  @@unique([email, subdivisionId])
+  @@index([subdivisionId, role])
+}
+
+// ============================================
+// HOMEOWNERS & HOUSEHOLDS (PH Context)
+// ============================================
+
+model Homeowner {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  // Personal Information
+  firstName         String
+  lastName          String
+  middleName        String?
+  fullName          String
+  dateOfBirth       DateTime?
+  gender            String?
+  
+  // Contact Information (PH Format)
+  phoneNumber       String    // PH format: +63XXXXXXXXXXX or 09XXXXXXXXX
+  email             String?
+  
+  // Government ID
+  idType            String?   // TIN, SSS, GSIS, Driver's License, etc.
+  idNumber          String?
+  
+  // Residency Type
+  residencyType     ResidencyType @default(OWNER)
+  
+  // Status
+  isActive          Boolean   @default(true)
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  properties        Property[]
+  households        Household[]
+  hoaMember         HOAMember?
+  vehicles          Vehicle[]
+  violations        Violation[]
+  payments          Payment[]
+
+  @@unique([subdivisionId, idNumber])
+  @@index([subdivisionId, fullName])
+}
+
+model Household {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  homeownerId       String
+  homeowner         Homeowner @relation(fields: [homeownerId], references: [id], onDelete: Cascade)
+  
+  // Household Info
+  headOfHousehold   String
+  totalMembers      Int
+  
+  // Disaster Preparedness Tags (PH Context)
+  disasterTag       DisasterTag @default(NONE)
+  specialNeeds      String?
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  members           HouseholdMember[]
+
+  @@index([subdivisionId, homeownerId])
+}
+
+model HouseholdMember {
+  id                String    @id @default(uuid())
+  householdId       String
+  household         Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  
+  // Member Info
+  firstName         String
+  lastName          String
+  middleName        String?
+  dateOfBirth       DateTime
+  relation          String    // Father, Mother, Son, Daughter, etc.
+  gender            String?
+  
+  // Emergency Contact
+  isCriticalContact Boolean   @default(false)
+
+  @@index([householdId])
+}
+
+// ============================================
+// PROPERTIES & LOTS
+// ============================================
+
+model Property {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  homeownerId       String?
+  homeowner         Homeowner? @relation(fields: [homeownerId], references: [id], onDelete: SetNull)
+  
+  // Lot Information
+  blockNumber       String
+  lotNumber         String
+  streetName        String?
+  
+  // Physical Details
+  lotAreaSqm        Float
+  houseAreaSqm      Float?
+  
+  // Status
+  houseStatus       HouseStatus @default(OCCUPIED)
+  ownershipStatus   OwnershipStatus @default(FULLY_PAID)
+  
+  // Notes
+  description       String?
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  hoaMember         HOAMember?
+
+  @@unique([subdivisionId, blockNumber, lotNumber])
+  @@index([subdivisionId, houseStatus])
+}
+
+// ============================================
+// HOA MEMBERSHIP & GOVERNANCE
+// ============================================
+
+model HOAMember {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  homeownerId       String    @unique
+  homeowner         Homeowner @relation(fields: [homeownerId], references: [id], onDelete: Cascade)
+  
+  propertyId        String    @unique
+  property          Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  
+  // Membership
+  membershipStatus  HOAMembershipStatus @default(ACTIVE)
+  joinDate          DateTime
+  monthlyDuesAmount Float
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  
+  // Relations
+  payments          Payment[]
+
+  @@index([subdivisionId, membershipStatus])
+}
+
+model Payment {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  hoaMemberId       String?
+  hoaMember         HOAMember? @relation(fields: [hoaMemberId], references: [id], onDelete: SetNull)
+  
+  homeownerId       String?
+  homeowner         Homeowner? @relation(fields: [homeownerId], references: [id], onDelete: SetNull)
+  
+  // Payment Details
+  amount            Float
+  paymentDate       DateTime
+  dueDate           DateTime
+  status            PaymentStatus
+  
+  // Payment Method (PH Context: GCash, Maya, Bank, Cash)
+  paymentMethod     String?
+  referenceNumber   String?
+  
+  // Meta
+  notes             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([subdivisionId, status, paymentDate])
+}
+
+// ============================================
+// VEHICLES & PARKING MANAGEMENT
+// ============================================
+
+model Vehicle {
+  id                String    @id @default(uuid())
+  homeownerId       String
+  homeowner         Homeowner @relation(fields: [homeownerId], references: [id], onDelete: Cascade)
+  
+  // Vehicle Info
+  plateNumber       String
+  make              String
+  model             String
+  color             String?
+  registrationYear  Int
+  
+  // Registration Status
+  isRegistered      Boolean   @default(true)
+  registrationDate  DateTime
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([homeownerId, plateNumber])
+}
+
+// ============================================
+// VIOLATIONS & COMPLIANCE
+// ============================================
+
+model Violation {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  homeownerId       String
+  homeowner         Homeowner @relation(fields: [homeownerId], references: [id], onDelete: Cascade)
+  
+  // Violation Details
+  type              ViolationType
+  description       String
+  reportedDate      DateTime
+  resolvedDate      DateTime?
+  
+  // Status
+  isResolved        Boolean   @default(false)
+  fineAmount        Float?
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([subdivisionId, homeownerId, isResolved])
+}
+
+// ============================================
+// AUDIT & COMPLIANCE LOGGING
+// ============================================
+
+model AuditLog {
+  id                String    @id @default(uuid())
+  subdivisionId     String
+  subdivision       Subdivision @relation(fields: [subdivisionId], references: [id], onDelete: Cascade)
+  
+  userId            String?
+  user              User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  // Action Details
+  action            String    // CREATE, UPDATE, DELETE, VIEW
+  entityType        String    // User, Homeowner, Property, Payment, etc.
+  entityId          String
+  changes           String?   // JSON serialized changes
+  ipAddress         String?
+  
+  // Meta
+  createdAt         DateTime  @default(now())
+
+  @@index([subdivisionId, userId, createdAt])
+}
